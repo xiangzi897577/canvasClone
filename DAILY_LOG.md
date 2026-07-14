@@ -195,46 +195,73 @@
 
 ### 修改文件
 
-- 待填写。
+- `src/features/canvas/types/canvas.ts`：扩展统一画布元素类型，补齐 frame、group、ellipse、line、path、selectedIds、CanvasState、变换会话类型。
+- `src/features/canvas/canvas.store.ts`：新增 React Context + reducer 统一状态管理。
+- `src/features/canvas/canvas.commands.ts`：新增画布命令入口，封装选择、移动、缩放、旋转、图层、编组、解组、删除选中等动作。
+- `src/features/canvas/canvas.hotkeys.ts`：新增 Delete、编组/解组、图层上移/下移、缩放、适配视图快捷键。
+- `src/features/canvas/leafer/selectionManager.ts`：新增命中测试、框选、多选、选择包围盒计算。
+- `src/features/canvas/leafer/transformManager.ts`：新增移动、缩放、旋转和锁定元素变换保护。
+- `src/features/canvas/leafer/layerManager.ts`：新增图层排序、置顶、置底、上移、下移、显隐、锁定逻辑。
+- `src/features/canvas/leafer/groupManager.ts`：新增基础编组/解组和坐标转换逻辑。
+- `src/features/canvas/components/CanvasPage.tsx`、`CanvasWorkspace.tsx`、`CanvasStage.tsx`、`CanvasToolbar.tsx`、`RightAgentPanel.tsx`、`LayerPanel.tsx`：接入统一 store、图层面板、多选、框选、变换控制点、右侧实时监测和命令按钮。
+- `src/features/canvas/leafer/elementFactory.ts`、`renderMockElements.ts`：扩展 Leafer 元素创建和父子层级渲染。
+- `src/features/canvas/mock/canvasMockData.ts`：补充 frame、locked、hidden 示例数据用于验证 Day 2 行为。
 
 ### 完成内容
 
-- 待填写。
+- 已建立统一 canvas store，替代 Day 1 分散在页面组件中的本地状态。
+- 已建立 command 系统，画布交互、工具条、图层面板和快捷键均通过 command 更新状态。
+- 已支持单选、Shift/Ctrl 多选、框选、点击空白取消选择和多选包围盒。
+- 已支持元素拖拽移动、基础缩放控制点、单元素旋转控制点和多选整体移动。
+- 已支持锁定元素不可编辑、隐藏元素不渲染且不可命中。
+- 已支持图层面板展示、点击选择、显隐、锁定、置顶、置底、上移一层、下移一层。
+- 已支持多选编组和 group 解组，编组/解组时保留当前视觉位置。
+- 已扩展 mock 数据和类型结构，为 Day 3 XML 海报解析渲染提前铺底。
+- 已让右侧 Agent 面板显示多选数量、锁定/隐藏数量、当前工具、缩放和视口偏移。
+- `pnpm exec tsc --noEmit`、`pnpm lint`、`pnpm build` 均通过。
 
 ### 未完成内容
 
-- 待填写。
+- 未实现完整属性编辑器，当前只完成基础选择、变换和状态展示。
+- 多选缩放为基础包围盒缩放，后续可继续增强等比缩放、中心缩放和更精细的控制点行为。
+- group 旋转目前偏基础，Day 3 XML 复杂 group 验证时仍需要继续打磨。
+- 未实现撤销/重做历史栈，当前只保留命令入口，后续可基于 command history 扩展。
 
 ### 问题与风险
 
-- 待填写。
+- Day 2 为了优先形成可验收闭环，仍保留 React overlay 负责选择框、控制点和命中交互，Leafer 负责元素渲染；后续复杂旋转/嵌套 group 需要继续收敛 manager 和渲染模型。
+- 当前 mock 元素数量较少，性能风险低；Day 3 XML 海报增加大量节点后，需要观察重新渲染策略是否需要优化。
+- 图层和父子层级已经进入统一数据模型，但图层树的展开/折叠 UI 仍是轻量版。
 
 ### 验收结果
 
-- [ ] `canvas.store.ts` 已创建。
-- [ ] `canvas.commands.ts` 已创建。
-- [ ] `selectionManager.ts` 已创建。
-- [ ] `transformManager.ts` 已创建。
-- [ ] `layerManager.ts` 已创建。
-- [ ] `groupManager.ts` 已创建。
-- [ ] 支持 Shift/Ctrl 多选。
-- [ ] 支持框选。
-- [ ] 支持点击空白取消选中。
-- [ ] 支持多选包围盒。
-- [ ] 支持元素移动。
-- [ ] 支持元素缩放。
-- [ ] 支持元素旋转。
-- [ ] 支持多选整体移动。
-- [ ] 支持图层置顶。
-- [ ] 支持图层置底。
-- [ ] 支持图层上移一层。
-- [ ] 支持图层下移一层。
-- [ ] 支持图层显隐。
-- [ ] 支持图层锁定。
-- [ ] 支持编组。
-- [ ] 支持解组。
-- [ ] 编组后元素不跳位。
-- [ ] 图层面板与画布显示顺序一致。
+- [x] `canvas.store.ts` 已创建。
+- [x] `canvas.commands.ts` 已创建。
+- [x] `selectionManager.ts` 已创建。
+- [x] `transformManager.ts` 已创建。
+- [x] `layerManager.ts` 已创建。
+- [x] `groupManager.ts` 已创建。
+- [x] 支持 Shift/Ctrl 多选。
+- [x] 支持框选。
+- [x] 支持点击空白取消选中。
+- [x] 支持多选包围盒。
+- [x] 支持元素移动。
+- [x] 支持元素缩放。
+- [x] 支持元素旋转。
+- [x] 支持多选整体移动。
+- [x] 支持图层置顶。
+- [x] 支持图层置底。
+- [x] 支持图层上移一层。
+- [x] 支持图层下移一层。
+- [x] 支持图层显隐。
+- [x] 支持图层锁定。
+- [x] 支持编组。
+- [x] 支持解组。
+- [x] 编组后元素不跳位。
+- [x] 图层面板与画布显示顺序一致。
+- [x] `pnpm exec tsc --noEmit` 通过。
+- [x] `pnpm lint` 通过。
+- [x] `pnpm build` 通过。
 
 ### 下一步计划
 

@@ -11,7 +11,8 @@ export function createLeaferElement(element: CanvasElement): LeaferCanvasNode {
     y: element.y,
     width: element.width,
     height: element.height,
-    rotation: element.rotation ?? 0,
+    rotation: element.rotation,
+    opacity: element.opacity,
     visible: element.visible,
     locked: element.locked,
     draggable: false,
@@ -24,9 +25,46 @@ export function createLeaferElement(element: CanvasElement): LeaferCanvasNode {
       text: element.text ?? '',
       fill: element.color ?? '#111827',
       fontSize: element.fontSize ?? 28,
+      fontFamily: element.fontFamily,
       fontWeight: element.fontWeight ?? '600',
       lineHeight: 1.15,
+      textAlign: element.align ?? 'left',
     });
+  }
+
+  if (element.type === 'group') {
+    const group = new Group(base);
+    group.add(
+      new Rect({
+        x: 0,
+        y: 0,
+        width: element.width,
+        height: element.height,
+        fill: 'rgba(37, 99, 235, 0.02)',
+        stroke: '#93c5fd',
+        strokeWidth: 1,
+        dashPattern: [6, 5],
+        hittable: false,
+      }),
+    );
+    return group;
+  }
+
+  if (element.type === 'frame') {
+    const group = new Group(base);
+    group.add(
+      new Rect({
+        x: 0,
+        y: 0,
+        width: element.width,
+        height: element.height,
+        fill: element.fill ?? '#ffffff',
+        stroke: element.stroke ?? '#e5e7eb',
+        strokeWidth: element.strokeWidth ?? 1,
+        cornerRadius: element.radius ?? 0,
+      }),
+    );
+    return group;
   }
 
   if (element.type === 'image') {
@@ -56,6 +94,25 @@ export function createLeaferElement(element: CanvasElement): LeaferCanvasNode {
     group.add(placeholder);
     group.add(label);
     return group;
+  }
+
+  if (element.type === 'line') {
+    return new Rect({
+      ...base,
+      height: Math.max(element.height, element.strokeWidth ?? 2),
+      fill: element.stroke ?? element.fill ?? '#111827',
+      cornerRadius: 999,
+    });
+  }
+
+  if (element.type === 'ellipse') {
+    return new Rect({
+      ...base,
+      fill: element.fill ?? '#ffffff',
+      stroke: element.stroke ?? '#e5e7eb',
+      strokeWidth: element.strokeWidth ?? 1,
+      cornerRadius: Math.max(element.width, element.height),
+    });
   }
 
   return new Rect({

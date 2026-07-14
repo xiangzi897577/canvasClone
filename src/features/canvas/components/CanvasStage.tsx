@@ -1,54 +1,80 @@
 'use client';
 
-import { useEffect, useMemo, useRef } from 'react';
-import { PointerEvent as LeaferPointerEvent } from 'leafer-ui';
-import type { CanvasElement, CanvasPoint, CanvasTool } from '@/features/canvas/types/canvas';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCanvasCommands } from '@/features/canvas/canvas.commands';
+import type {
+  CanvasElement,
+  CanvasElementDragSession,
+  CanvasPoint,
+  CanvasRect,
+  CanvasResizeSession,
+  CanvasRotateSession,
+  CanvasSelectionBox,
+  CanvasSelectionBoxSession,
+  CanvasTool,
+} from '@/features/canvas/types/canvas';
 import { createLeaferApp, type LeaferAppHandle } from '@/features/canvas/leafer/createLeaferApp';
 import {
   renderMockElements,
   type MockRenderHandle,
 } from '@/features/canvas/leafer/renderMockElements';
+import {
+  getElementById,
+  getSelectionBounds,
+  hitTestElement,
+  normalizeRect,
+  selectElementsInRect,
+} from '@/features/canvas/leafer/selectionManager';
+import {
+  canTransformSelection,
+  getResizeBounds,
+  getRotationFromPoint,
+} from '@/features/canvas/leafer/transformManager';
 
 interface CanvasStageProps {
   activeTool: CanvasTool;
   elements: CanvasElement[];
-  selectedElementId: string | null;
+  selectedIds: string[];
   zoom: number;
   pan: CanvasPoint;
-  onPanChange: (pan: CanvasPoint) => void;
-  onSelectElement: (id: string | null) => void;
-  onElementMove: (id: string, patch: Pick<CanvasElement, 'x' | 'y'>) => void;
 }
 
 export function CanvasStage({
   activeTool,
   elements,
-  selectedElementId,
+  selectedIds,
   zoom,
   pan,
-  onPanChange,
-  onSelectElement,
-  onElementMove,
 }: CanvasStageProps) {
+  const commands = useCanvasCommands();
+  const rootRef = useRef<HTMLDivElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const handleRef = useRef<LeaferAppHandle | null>(null);
   const renderRef = useRef<MockRenderHandle | null>(null);
   const elementsRef = useRef(elements);
+  const selectedIdsRef = useRef(selectedIds);
   const activeToolRef = useRef(activeTool);
   const panRef = useRef(pan);
-  const elementDragRef = useRef<{
-    pointerId: number;
-    id: string;
-    startX: number;
-    startY: number;
-    origin: CanvasPoint;
-  } | null>(null);
+  const zoomRef = useRef(zoom);
+  const commandsRef = useRef(commands);
+  const [selectionBox, setSelectionBox] = useState<CanvasSelectionBox>({
+    x: 0,
+    y: 0,
+    width: 0,
+    height: 0,
+    visible: false,
+  });
+  const [resizePreviewBounds, setResizePreviewBounds] = useState<CanvasRect | null>(null);
+  const elementDragRef = useRef<CanvasElementDragSession | null>(null);
   const dragPanRef = useRef<{
     pointerId: number;
     startX: number;
     startY: number;
     origin: CanvasPoint;
   } | null>(null);
+  const selectionBoxRef = useRef<CanvasSelectionBoxSession | null>(null);
+  const resizeRef = useRef<CanvasResizeSession | null>(null);
+  const rotateRef = useRef<CanvasRotateSession | null>(null);
 
   const elementSignature = useMemo(
     () =>
@@ -56,12 +82,17 @@ export function CanvasStage({
         .map((element) =>
           [
             element.id,
+            element.parentId ?? '',
             element.type,
             element.visible,
             element.locked,
             element.zIndex,
+            element.x,
+            element.y,
             element.width,
             element.height,
+            element.rotation,
+            element.opacity,
           ].join(':'),
         )
         .join('|'),
@@ -73,8 +104,17 @@ export function CanvasStage({
   }, [elements]);
 
   useEffect(() => {
+    selectedIdsRef.current = selectedIds;
+    renderRef.current?.updateSelection(selectedIds);
+  }, [selectedIds]);
+
+  useEffect(() => {
     activeToolRef.current = activeTool;
   }, [activeTool]);
+
+  useEffect(() => {
+    commandsRef.current = commands;
+  }, [commands]);
 
   useEffect(() => {
     panRef.current = pan;
@@ -82,9 +122,10 @@ export function CanvasStage({
   }, [pan]);
 
   useEffect(() => {
+    zoomRef.current = zoom;
     handleRef.current?.setZoom(zoom);
-    renderRef.current?.updateSelection(selectedElementId);
-  }, [selectedElementId, zoom]);
+    renderRef.current?.updateSelection(selectedIds);
+  }, [selectedIds, zoom]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -92,15 +133,8 @@ export function CanvasStage({
 
     const handle = createLeaferApp(container);
     handleRef.current = handle;
-    handle.setZoom(zoom);
+    handle.setZoom(zoomRef.current);
     handle.setPan(panRef.current);
-
-    handle.app.on(LeaferPointerEvent.TAP, (event: LeaferPointerEvent) => {
-      if (event.target === handle.app) {
-        onSelectElement(null);
-        renderRef.current?.updateSelection(null);
-      }
-    });
 
     const animationFrame = window.requestAnimationFrame(() => {
       handle.resize();
@@ -118,7 +152,7 @@ export function CanvasStage({
       handle.destroy();
       handleRef.current = null;
     };
-  }, [onSelectElement, pan, zoom]);
+  }, []);
 
   useEffect(() => {
     const handle = handleRef.current;
@@ -128,20 +162,52 @@ export function CanvasStage({
     renderRef.current = renderMockElements({
       scene: handle.scene,
       elements: elementsRef.current,
-      onSelect: onSelectElement,
+      onSelect: (id, additive) => {
+        commandsRef.current.selectElements([id], additive ? 'toggle' : 'replace');
+      },
     });
-    renderRef.current.updateSelection(selectedElementId);
-  }, [elementSignature, onElementMove, onSelectElement, selectedElementId]);
+    renderRef.current.updateSelection(selectedIdsRef.current);
+  }, [elementSignature]);
+
+  const selectedBounds = useMemo(
+    () => getSelectionBounds(elements, selectedIds),
+    [elements, selectedIds],
+  );
+  const visibleBounds = resizePreviewBounds ?? selectedBounds;
+
+  const getScenePoint = (event: React.PointerEvent<HTMLElement>): CanvasPoint => {
+    const bounds = rootRef.current?.getBoundingClientRect();
+    const left = bounds?.left ?? 0;
+    const top = bounds?.top ?? 0;
+
+    return {
+      x: (event.clientX - left - panRef.current.x) / zoom,
+      y: (event.clientY - top - panRef.current.y) / zoom,
+    };
+  };
+
+  const sceneRectToStyle = (rect: CanvasRect) => ({
+    left: pan.x + rect.x * zoom,
+    top: pan.y + rect.y * zoom,
+    width: rect.width * zoom,
+    height: rect.height * zoom,
+  });
+
+  const releasePointer = (pointerId: number) => {
+    if (!rootRef.current?.hasPointerCapture(pointerId)) return;
+    rootRef.current.releasePointerCapture(pointerId);
+  };
 
   return (
     <div
+      ref={rootRef}
       className={`absolute inset-0 z-0 overflow-hidden ${
         activeTool === 'hand' ? 'cursor-grab active:cursor-grabbing' : 'cursor-default'
       }`}
       onPointerDown={(event) => {
         if (activeTool === 'hand') {
           event.preventDefault();
-          event.currentTarget.setPointerCapture(event.pointerId);
+          rootRef.current?.setPointerCapture(event.pointerId);
           dragPanRef.current = {
             pointerId: event.pointerId,
             startX: event.clientX,
@@ -153,56 +219,83 @@ export function CanvasStage({
 
         if (activeTool !== 'select') return;
 
-        const bounds = event.currentTarget.getBoundingClientRect();
-        const sceneX = (event.clientX - bounds.left - panRef.current.x) / zoom;
-        const sceneY = (event.clientY - bounds.top - panRef.current.y) / zoom;
-        const hitElement = [...elementsRef.current]
-          .filter((element) => element.visible)
-          .sort((a, b) => b.zIndex - a.zIndex)
-          .find(
-            (element) =>
-              sceneX >= element.x &&
-              sceneX <= element.x + element.width &&
-              sceneY >= element.y &&
-              sceneY <= element.y + element.height,
-          );
+        const point = getScenePoint(event);
+        const hitElement = hitTestElement(elementsRef.current, point);
+        const additive = event.shiftKey || event.ctrlKey || event.metaKey;
 
         if (!hitElement) {
-          onSelectElement(null);
-          renderRef.current?.updateSelection(null);
+          rootRef.current?.setPointerCapture(event.pointerId);
+          selectionBoxRef.current = {
+            pointerId: event.pointerId,
+            startX: event.clientX,
+            startY: event.clientY,
+            origin: point,
+            additive,
+          };
+          setSelectionBox({ x: point.x, y: point.y, width: 0, height: 0, visible: true });
+          if (!additive) commands.selectElements([]);
           return;
         }
 
-        onSelectElement(hitElement.id);
-        renderRef.current?.updateSelection(hitElement.id);
+        if (additive) {
+          commands.selectElements([hitElement.id], 'toggle');
+          return;
+        }
 
-        if (hitElement.locked) return;
+        const nextIds = selectedIdsRef.current.includes(hitElement.id)
+          ? selectedIdsRef.current
+          : [hitElement.id];
+        commands.selectElements([hitElement.id], 'replace');
+
+        if (!canTransformSelection(elementsRef.current, nextIds)) return;
 
         event.preventDefault();
-        event.currentTarget.setPointerCapture(event.pointerId);
+        rootRef.current?.setPointerCapture(event.pointerId);
         elementDragRef.current = {
           pointerId: event.pointerId,
-          id: hitElement.id,
+          ids: nextIds,
           startX: event.clientX,
           startY: event.clientY,
-          origin: { x: hitElement.x, y: hitElement.y },
+          origin: point,
         };
       }}
       onPointerMove={(event) => {
         const elementDrag = elementDragRef.current;
         if (elementDrag && elementDrag.pointerId === event.pointerId) {
-          const patch = {
-            x: Math.round(elementDrag.origin.x + (event.clientX - elementDrag.startX) / zoom),
-            y: Math.round(elementDrag.origin.y + (event.clientY - elementDrag.startY) / zoom),
+          const point = getScenePoint(event);
+          const delta = {
+            x: point.x - elementDrag.origin.x,
+            y: point.y - elementDrag.origin.y,
           };
-          renderRef.current?.moveElement(elementDrag.id, patch);
-          onElementMove(elementDrag.id, patch);
+          commands.moveElements(elementDrag.ids, delta);
+          elementDrag.origin = point;
+          return;
+        }
+
+        const selectionDrag = selectionBoxRef.current;
+        if (selectionDrag && selectionDrag.pointerId === event.pointerId) {
+          setSelectionBox({
+            ...normalizeRect(selectionDrag.origin, getScenePoint(event)),
+            visible: true,
+          });
+          return;
+        }
+
+        const resize = resizeRef.current;
+        if (resize && resize.pointerId === event.pointerId) {
+          setResizePreviewBounds(getResizeBounds(resize.originBounds, resize.handle, getScenePoint(event)));
+          return;
+        }
+
+        const rotate = rotateRef.current;
+        if (rotate && rotate.pointerId === event.pointerId) {
+          commands.rotateElement(rotate.id, getRotationFromPoint(rotate.center, getScenePoint(event)));
           return;
         }
 
         const drag = dragPanRef.current;
         if (!drag || drag.pointerId !== event.pointerId) return;
-        onPanChange({
+        commands.setPan({
           x: drag.origin.x + event.clientX - drag.startX,
           y: drag.origin.y + event.clientY - drag.startY,
         });
@@ -210,21 +303,112 @@ export function CanvasStage({
       onPointerUp={(event) => {
         if (elementDragRef.current?.pointerId === event.pointerId) {
           elementDragRef.current = null;
-          event.currentTarget.releasePointerCapture(event.pointerId);
+          releasePointer(event.pointerId);
+          return;
+        }
+
+        if (selectionBoxRef.current?.pointerId === event.pointerId) {
+          const finalBox = normalizeRect(selectionBoxRef.current.origin, getScenePoint(event));
+          const selected = selectElementsInRect(elementsRef.current, finalBox);
+          commands.selectElements(selected, selectionBoxRef.current.additive ? 'add' : 'replace');
+          selectionBoxRef.current = null;
+          setSelectionBox({ x: 0, y: 0, width: 0, height: 0, visible: false });
+          releasePointer(event.pointerId);
+          return;
+        }
+
+        if (resizeRef.current?.pointerId === event.pointerId) {
+          if (resizePreviewBounds) {
+            commands.resizeSelection(selectedIdsRef.current, resizeRef.current.originBounds, resizePreviewBounds);
+          }
+          resizeRef.current = null;
+          setResizePreviewBounds(null);
+          releasePointer(event.pointerId);
+          return;
+        }
+
+        if (rotateRef.current?.pointerId === event.pointerId) {
+          rotateRef.current = null;
+          releasePointer(event.pointerId);
           return;
         }
 
         if (dragPanRef.current?.pointerId === event.pointerId) {
           dragPanRef.current = null;
-          event.currentTarget.releasePointerCapture(event.pointerId);
+          releasePointer(event.pointerId);
         }
       }}
       onPointerCancel={() => {
         elementDragRef.current = null;
         dragPanRef.current = null;
+        selectionBoxRef.current = null;
+        resizeRef.current = null;
+        rotateRef.current = null;
+        setResizePreviewBounds(null);
+        setSelectionBox({ x: 0, y: 0, width: 0, height: 0, visible: false });
       }}
     >
       <div ref={containerRef} className="h-full w-full" />
+      {selectionBox.visible && (
+        <div
+          className="pointer-events-none absolute z-30 border border-blue-500 bg-blue-500/10"
+          style={sceneRectToStyle(selectionBox)}
+        />
+      )}
+      {visibleBounds && (
+        <div
+          className="pointer-events-none absolute z-30 border-2 border-blue-600 bg-blue-500/5"
+          style={sceneRectToStyle(visibleBounds)}
+        >
+          {(['nw', 'ne', 'sw', 'se'] as const).map((handle) => (
+            <button
+              key={handle}
+              type="button"
+              title="缩放"
+              className={`pointer-events-auto absolute h-3 w-3 rounded-full border border-blue-600 bg-white ${
+                handle.includes('n') ? '-top-1.5' : '-bottom-1.5'
+              } ${handle.includes('w') ? '-left-1.5' : '-right-1.5'}`}
+              onPointerDown={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                if (!selectedBounds || !canTransformSelection(elementsRef.current, selectedIdsRef.current)) return;
+                rootRef.current?.setPointerCapture(event.pointerId);
+                resizeRef.current = {
+                  pointerId: event.pointerId,
+                  startX: event.clientX,
+                  startY: event.clientY,
+                  origin: getScenePoint(event),
+                  handle,
+                  originBounds: selectedBounds,
+                };
+              }}
+            />
+          ))}
+          {selectedIds.length === 1 && (
+            <button
+              type="button"
+              title="旋转"
+              className="pointer-events-auto absolute left-1/2 top-[-34px] h-4 w-4 -translate-x-1/2 rounded-full border border-blue-600 bg-white"
+              onPointerDown={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                const id = selectedIdsRef.current[0];
+                const element = getElementById(elementsRef.current, id);
+                if (!selectedBounds || !element || element.locked) return;
+                rootRef.current?.setPointerCapture(event.pointerId);
+                rotateRef.current = {
+                  pointerId: event.pointerId,
+                  id,
+                  center: {
+                    x: selectedBounds.x + selectedBounds.width / 2,
+                    y: selectedBounds.y + selectedBounds.height / 2,
+                  },
+                };
+              }}
+            />
+          )}
+        </div>
+      )}
     </div>
   );
 }

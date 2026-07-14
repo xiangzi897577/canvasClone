@@ -24,9 +24,12 @@ const toolLabels: Record<string, string> = {
 };
 
 export function RightAgentPanel({ snapshot }: RightAgentPanelProps) {
-  const selectedElement = snapshot?.elements.find(
-    (element) => element.id === snapshot.selectedElementId,
-  );
+  const selectedElements = snapshot
+    ? snapshot.elements.filter((element) => snapshot.selectedIds.includes(element.id))
+    : [];
+  const selectedElement = selectedElements[0];
+  const lockedCount = snapshot?.elements.filter((element) => element.locked).length ?? 0;
+  const hiddenCount = snapshot?.elements.filter((element) => !element.visible).length ?? 0;
 
   return (
     <aside className="flex w-[520px] shrink-0 flex-col border-l border-[#e8ebf0] bg-white">
@@ -101,31 +104,45 @@ export function RightAgentPanel({ snapshot }: RightAgentPanelProps) {
             <div className="rounded-md border border-slate-200 bg-white p-3">
               <div className="mb-2 flex items-center gap-2 text-[12px] text-slate-400">
                 <MousePointer2 size={14} />
-                当前工具
+                选中数量
               </div>
+              <div className="text-[22px] font-semibold text-slate-950">
+                {snapshot ? snapshot.selectedIds.length : 0}
+              </div>
+            </div>
+            <div className="rounded-md border border-slate-200 bg-white p-3">
+              <div className="mb-2 text-[12px] text-slate-400">当前工具</div>
               <div className="text-[22px] font-semibold text-slate-950">
                 {snapshot ? toolLabels[snapshot.activeTool] : '-'}
               </div>
             </div>
             <div className="rounded-md border border-slate-200 bg-white p-3">
-              <div className="mb-2 text-[12px] text-slate-400">缩放比例</div>
-              <div className="text-[22px] font-semibold text-slate-950">
-                {snapshot ? `${Math.round(snapshot.zoom * 100)}%` : '-'}
-              </div>
-            </div>
-            <div className="rounded-md border border-slate-200 bg-white p-3">
-              <div className="mb-2 text-[12px] text-slate-400">视口偏移</div>
+              <div className="mb-2 text-[12px] text-slate-400">缩放 / 偏移</div>
               <div className="text-[18px] font-semibold text-slate-950">
-                {snapshot ? `${Math.round(snapshot.pan.x)}, ${Math.round(snapshot.pan.y)}` : '-'}
+                {snapshot
+                  ? `${Math.round(snapshot.zoom * 100)}% · ${Math.round(snapshot.pan.x)}, ${Math.round(snapshot.pan.y)}`
+                  : '-'}
               </div>
             </div>
           </div>
           <div className="mt-3 rounded-md border border-slate-200 bg-white p-3">
             <div className="mb-2 text-[12px] text-slate-400">选中元素</div>
             <div className="truncate text-[15px] font-medium text-slate-900">
-              {selectedElement
+              {selectedElements.length > 1
+                ? `${selectedElements.length} 个元素 · 可编组/整体移动`
+                : selectedElement
                 ? `${selectedElement.name} · ${selectedElement.type} · x:${selectedElement.x} y:${selectedElement.y}`
                 : '未选中'}
+            </div>
+          </div>
+          <div className="mt-3 grid grid-cols-2 gap-3">
+            <div className="rounded-md border border-slate-200 bg-white p-3">
+              <div className="mb-2 text-[12px] text-slate-400">锁定元素</div>
+              <div className="text-[18px] font-semibold text-slate-950">{lockedCount}</div>
+            </div>
+            <div className="rounded-md border border-slate-200 bg-white p-3">
+              <div className="mb-2 text-[12px] text-slate-400">隐藏元素</div>
+              <div className="text-[18px] font-semibold text-slate-950">{hiddenCount}</div>
             </div>
           </div>
         </div>
